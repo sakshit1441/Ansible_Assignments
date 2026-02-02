@@ -1,0 +1,21 @@
+packages:
+  - git
+  - nginx
+  - curl
+  - vim
+
+users:
+  - name: devuser
+    groups: devops
+  - name: testuser
+    groups: testers
+
+git_repositories:
+  - repo: "https://github.com/git/git.git"
+    dest: "/opt/git-source"
+
+directories:
+  - /opt/git-source
+  - /var/log/app
+  - /data/backups
+

@@ -1,0 +1,152 @@
+---
+- name: Deploy Spring3HibernateApp on Tomcat
+  hosts: ubuntu
+  become: true
+
+  vars:
+    ansible_python_interpreter: /usr/bin/python3
+    mysql_root_password: root
+    app_db_name: employeedb
+    app_user_home: /home/ubuntu
+    app_repo: https://github.com/opstree/spring3hibernate.git
+    app_dir: /home/ubuntu/spring3hibernate
+    war_name: springapp.war
+    mysql_connector_version: "8.4.0"
+
+  tasks:
+
+    - name: Update apt cache
+      apt:
+        update_cache: yes
+
+    - name: Install required packages
+      apt:
+        name:
+          - python3
+          - python3-pip
+          - mysql-server
+          - openjdk-11-jdk
+          - maven
+          - git
+          - tomcat9
+          - tomcat9-admin
+        state: present
+
+    - name: Install PyMySQL
+      pip:
+        name: PyMySQL
+        executable: pip3
+
+    - name: Ensure MySQL and Tomcat services are running
+      service:
+        name: "{{ item }}"
+        state: started
+        enabled: yes
+      loop:
+        - mysql
+        - tomcat9
+
+    - name: Ensure MySQL root password is set
+      community.mysql.mysql_user:
+        name: root
+        host: localhost
+        password: "{{ mysql_root_password }}"
+        priv: '*.*:ALL,GRANT'
+        state: present
+        login_unix_socket: /var/run/mysqld/mysqld.sock
+
+    - name: Create application database
+      community.mysql.mysql_db:
+        name: "{{ app_db_name }}"
+        state: present
+        login_user: root
+        login_password: "{{ mysql_root_password }}"
+      notify: restart mysql
+
+    - name: Configure Tomcat users
+      blockinfile:
+        path: /etc/tomcat9/tomcat-users.xml
+        insertbefore: </tomcat-users>
+        block: |
+          <role rolename="manager-gui"/>
+          <role rolename="admin-gui"/>
+          <user username="admin" password="admin" roles="manager-gui,admin-gui"/>
+      notify: restart tomcat9
+
+    - name: Clone Spring application
+      git:
+        repo: "{{ app_repo }}"
+        dest: "{{ app_dir }}"
+        force: yes
+
+    - name: Update MySQL driver version in pom.xml
+      replace:
+        path: "{{ app_dir }}/pom.xml"
+        regexp: "<version>5.0.5</version>"
+        replace: "<version>8.0.33</version>"
+
+    - name: Update database driver class
+      replace:
+        path: "{{ app_dir }}/src/main/resources/database.properties"
+        regexp: "^database.driver=.*"
+        replace: "database.driver=com.mysql.cj.jdbc.Driver"
+
+    - name: Update database URL
+      replace:
+        path: "{{ app_dir }}/src/main/resources/database.properties"
+        regexp: "^database.url=.*"
+        replace: "database.url=jdbc:mysql://localhost:3306/{{ app_db_name }}"
+
+    - name: Update database password
+      replace:
+        path: "{{ app_dir }}/src/main/resources/database.properties"
+        regexp: "^database.password=.*"
+        replace: "database.password={{ mysql_root_password }}"
+
+    - name: Build WAR file using Maven
+      command: mvn clean package -DskipTests
+      args:
+        chdir: "{{ app_dir }}"
+      environment:
+        JAVA_HOME: /usr/lib/jvm/java-11-openjdk-amd64
+
+    - name: Download MySQL Connector JAR
+      get_url:
+        url: "https://repo1.maven.org/maven2/com/mysql/mysql-connector-j/{{ mysql_connector_version }}/mysql-connector-j-{{ mysql_connector_version }}.jar"
+        dest: /usr/share/tomcat9/lib/mysql-connector-j-{{ mysql_connector_version }}.jar
+        mode: "0644"
+      notify: restart tomcat9
+
+    - name: Set permissions for MySQL connector
+      file:
+        path: /usr/share/tomcat9/lib/mysql-connector-j-{{ mysql_connector_version }}.jar
+        owner: tomcat
+        group: tomcat
+        mode: '0644'
+
+    - name: Deploy WAR to Tomcat
+      copy:
+        src: "{{ app_dir }}/target/Spring3HibernateApp.war"
+        dest: /var/lib/tomcat9/webapps/{{ war_name }}
+        remote_src: yes
+      notify: restart tomcat9
+
+    - name: Set permissions for WAR
+      file:
+        path: /var/lib/tomcat9/webapps/{{ war_name }}
+        owner: tomcat
+        group: tomcat
+        mode: '0644'
+
+  handlers:
+
+    - name: restart mysql
+      service:
+        name: mysql
+        state: restarted
+
+    - name: restart tomcat9
+      service:
+        name: tomcat9
+        state: restarted
+

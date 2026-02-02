@@ -1,0 +1,57 @@
+---
+# 1️⃣ Install softwares
+- name: Install required packages
+  package:
+    name: "{{ packages }}"
+    state: present
+
+# 2️⃣ Create groups
+- name: Create required groups
+  group:
+    name: "{{ item }}"
+    state: present
+  loop:
+    - devops
+    - testers
+
+# 3️⃣ Create users
+- name: Create users
+  user:
+    name: "{{ item.name }}"
+    groups: "{{ item.groups }}"
+    state: present
+  loop: "{{ users }}"
+
+# 4️⃣ Create directories
+- name: Create required directories
+  file:
+    path: "{{ item }}"
+    state: directory
+    mode: '0755'
+  loop: "{{ directories }}"
+
+# 5️⃣ Clone git repositories
+- name: Clone git repositories
+  git:
+    repo: "{{ item.repo }}"
+    dest: "{{ item.dest }}"
+    version: master
+  loop: "{{ git_repositories }}"
+
+# 6️⃣ System settings
+- name: Set timezone
+  timezone:
+    name: Asia/Kolkata
+
+- name: Disable SELinux
+  selinux:
+    state: disabled
+  ignore_errors: yes
+
+# 7️⃣ Manage services
+- name: Start and enable nginx
+  service:
+    name: nginx
+    state: started
+    enabled: yes
+

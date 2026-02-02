@@ -1,0 +1,165 @@
+---
+- name: Assignment 2 - Complete Web Setup
+  hosts: ansible_2
+  become: yes
+  gather_facts: yes
+  serial: 1
+  strategy: linear
+  vars:
+    web_root: /var/www
+    team_members:
+      - tanya
+      - heena
+  tasks:
+  # ------------------------------------------------
+  # 1. INSTALL NGINX
+  # ------------------------------------------------
+  - name: Install nginx
+    apt:
+      name: nginx
+      state: present
+      update_cache: yes
+  - name: Enable and start nginx
+    service:
+      name: nginx
+      state: started
+      enabled: yes
+  # ------------------------------------------------
+  # 2. NGINX LOG ROTATION (1GB)
+  # ------------------------------------------------
+  - name: Configure nginx logrotate
+    copy:
+      dest: /etc/logrotate.d/nginx
+      content: |
+        /var/log/nginx/*.log {
+            size 1G
+            rotate 5
+            compress
+            missingok
+            notifempty
+            create 0640 www-data adm
+            postrotate
+                systemctl reload nginx
+            endscript
+        }
+  # ------------------------------------------------
+  # 3. CREATE WEBSITE DIRECTORIES & FILES
+  # ------------------------------------------------
+  - name: Create website directories
+    file:
+      path: "{{ web_root }}/{{ item }}"
+      state: directory
+      mode: '0755'
+    loop: "{{ team_members }}"
+  - name: Create index.html for team members
+    copy:
+      dest: "{{ web_root }}/{{ item }}/index.html"
+      content: |
+        <h1>Hi this is {{ item | capitalize }}'s Website</h1>
+    loop: "{{ team_members }}"
+  # ------------------------------------------------
+  # 4. CREATE CURRENT SYMLINK (INITIAL)
+  # ------------------------------------------------
+  - name: Create current website symlink
+    file:
+      src: "{{ web_root }}/tanya"
+      dest: "{{ web_root }}/current"
+      state: link
+      force: yes
+  # ------------------------------------------------
+  # 5. WEBSITE ROTATION SCRIPT (2 HOURS)
+  # ------------------------------------------------
+  - name: Create website switch script
+    copy:
+      dest: /usr/local/bin/site_switch.sh
+      mode: '0755'
+      content: |
+        #!/bin/bash
+        HOUR=$(date +%H)
+        if (( (HOUR / 2) % 2 == 0 )); then
+          ln -sfn /var/www/tanya /var/www/current
+        else
+          ln -sfn /var/www/heena /var/www/current
+        fi
+        systemctl reload apache2
+  - name: Setup cron job for website rotation
+    cron:
+      name: "Rotate website every 2 hours"
+      minute: "0"
+      hour: "*/2"
+      job: "/usr/local/bin/site_switch.sh"
+  # ------------------------------------------------
+  # 6. INSTALL APACHE
+  # ------------------------------------------------
+  - name: Install apache
+    apt:
+      name: apache2
+      state: present
+  # ------------------------------------------------
+  # 7. CONFIGURE APACHE ON PORT 8080
+  # ------------------------------------------------
+  - name: Configure Apache to listen on 8080
+    copy:
+      dest: /etc/apache2/ports.conf
+      content: |
+        Listen 8080
+    notify: restart apache
+  - name: Configure Apache virtual host
+    copy:
+      dest: /etc/apache2/sites-available/000-default.conf
+      content: |
+        <VirtualHost *:8080>
+            DocumentRoot /var/www/current
+            <Directory /var/www/current>
+                AllowOverride All
+                Require all granted
+            </Directory>
+        </VirtualHost>
+    notify: restart apache
+  - name: Remove Apache default index page
+    file:
+      path: /var/www/html/index.html
+      state: absent
+  - name: Enable and start apache
+    service:
+      name: apache2
+      state: started
+      enabled: yes
+  # ------------------------------------------------
+  # 8. CONFIGURE NGINX AS REVERSE PROXY
+  # ------------------------------------------------
+  - name: Remove default nginx site
+    file:
+      path: /etc/nginx/sites-enabled/default
+      state: absent
+    notify: restart nginx
+  - name: Configure nginx reverse proxy
+    copy:
+      dest: /etc/nginx/sites-available/reverse_proxy.conf
+      content: |
+        server {
+            listen 80;
+            server_name _;
+            location / {
+                proxy_pass http://127.0.0.1:8080;
+                proxy_set_header Host $host;
+                proxy_set_header X-Real-IP $remote_addr;
+            }
+        }
+    notify: restart nginx
+  - name: Enable nginx reverse proxy site
+    file:
+      src: /etc/nginx/sites-available/reverse_proxy.conf
+      dest: /etc/nginx/sites-enabled/reverse_proxy.conf
+      state: link
+      force: yes
+    notify: restart nginx
+  handlers:
+    - name: restart nginx
+      service:
+        name: nginx
+        state: restarted
+    - name: restart apache
+      service:
+        name: apache2
+        state: restarted

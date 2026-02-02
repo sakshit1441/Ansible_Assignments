@@ -1,0 +1,7 @@
+---
+- name: System Manager using Role
+  hosts: appservers
+  become: yes
+  roles:
+    - s_m
+
